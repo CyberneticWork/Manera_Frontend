@@ -41,6 +41,7 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
   const [uploading, setUploading] = useState('');
   const [storageReady, setStorageReady] = useState(true);
   const screenRef = useRef(null);
+  const jobRef = useRef('');
   const { can, role, title, username } = useAccess();
   const canChange = form.docNo ? (can('clients', 'update') || can('cashier', 'update')) : can('clients', 'create');
   const canAddPhoto = Boolean(form.docNo) && (canChange || (role === 'Rider' && can('clients', 'view')));
@@ -55,7 +56,7 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
     setPending(await api('/api/clients?status=0'));
   }
 
-  async function openJob(id) {
+  async function openJob(id, options = {}) {
     const job = await api(`/api/clients/${id}`);
     setForm({
       docNo: job.doc_no,
@@ -85,7 +86,8 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
       description: item.description || '',
     })));
     setImages(job.images || []);
-    screenRef.current?.scrollTo({ y: 0, animated: true });
+    jobRef.current = job.doc_no || '';
+    if (!options.keepPlace) screenRef.current?.scrollTo({ y: 0, animated: true });
   }
 
   useEffect(() => {
@@ -117,24 +119,63 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
     .filter((row) => !draft.category || row.category === draft.category)
     .map((row) => ({ value: row.description, label: row.description }));
 
-  async function save(withItems) {
+  async function persistJob(nextItems) {
+    if (!form.name || !form.mobileNo) {
+      throw new Error('Customer name and mobile number are required');
+    }
+    const body = { ...form, mobileNo: form.mobileNo, items: nextItems };
+    const current = form.docNo || jobRef.current;
+    if (!current) {
+      const created = await api('/api/clients', { method: 'POST', body });
+      jobRef.current = created.docNo;
+      set('docNo', created.docNo);
+      return created.docNo;
+    }
+    await api(`/api/clients/${current}`, { method: 'PUT', body });
+    return current;
+  }
+
+  async function save() {
     setError('');
     setMessage('');
-    const body = {
-      ...form,
-      mobileNo: form.mobileNo,
-      items: withItems ? items : undefined,
-    };
     try {
-      if (!form.docNo) {
-        const created = await api('/api/clients', { method: 'POST', body: { ...body, items } });
-        set('docNo', created.docNo);
-        setMessage(`Job ${created.docNo} saved`);
-      } else {
-        await api(`/api/clients/${form.docNo}`, { method: 'PUT', body: { ...body, items } });
-        setMessage(`Job ${form.docNo} updated`);
-      }
+      const docNo = await persistJob(items);
+      setMessage(form.docNo ? `Job ${docNo} updated` : `Job ${docNo} saved`);
       await loadPending();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function addItem() {
+    if (!draft.itemName || !draft.weight) {
+      setError('Choose an item and enter the weight');
+      return;
+    }
+    const next = [...items, { ...draft }];
+    setError('');
+    setMessage('');
+    try {
+      await persistJob(next);
+      setItems(next);
+      setDraft(emptyItem());
+      setMessage('Item saved. Add the next item.');
+      await loadPending();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function removeItem(index) {
+    const next = items.filter((_, itemIndex) => itemIndex !== index);
+    setError('');
+    try {
+      if (form.docNo || jobRef.current) await persistJob(next);
+      setItems(next);
+      if (form.docNo || jobRef.current) {
+        setMessage('Item removed');
+        await loadPending();
+      }
     } catch (e) {
       setError(e.message);
     }
@@ -145,6 +186,7 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
     try {
       await api(`/api/clients/${form.docNo}/reject`, { method: 'POST', body: {} });
       setMessage('Job rejected');
+      jobRef.current = '';
       setForm(empty());
       setItems([]);
       setImages([]);
@@ -154,10 +196,10 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
     }
   }
 
-  function noteError(text) {
+  function noteError(text, keepPlace) {
     setMessage('');
     setError(text);
-    screenRef.current?.scrollTo?.({ y: 0, animated: true });
+    if (!keepPlace) screenRef.current?.scrollTo?.({ y: 0, animated: true });
   }
 
   function chooseWebFiles(capture) {
@@ -265,13 +307,13 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
             failed.push(picked[index].name || err.message);
           }
         }
-        await openJob(form.docNo);
+        await openJob(form.docNo, { keepPlace: true });
         if (!saved) {
-          noteError(failed.length ? `Could not save the photos. ${failed[0]}` : 'This photo could not be prepared. Try Photo library.');
+          noteError(failed.length ? `Could not save the photos. ${failed[0]}` : 'This photo could not be prepared. Try Photo library.', true);
           return;
         }
         setMessage(saved === 1 ? 'Photo saved in Firebase' : `${saved} photos saved in Firebase`);
-        if (failed.length) noteError(`Saved ${saved}. Could not save ${failed.length}.`);
+        if (failed.length) noteError(`Saved ${saved}. Could not save ${failed.length}.`, true);
         return;
       }
       let assets = [];
@@ -305,10 +347,10 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
         setMessage(assets.length > 1 ? `Uploading ${index + 1} of ${assets.length}…` : 'Uploading photo…');
         await uploadAsset(assets[index], index);
       }
-      await openJob(form.docNo);
+      await openJob(form.docNo, { keepPlace: true });
       setMessage(assets.length === 1 ? 'Photo saved in Firebase' : `${assets.length} photos saved in Firebase`);
     } catch (e) {
-      noteError(e.message);
+      noteError(e.message, true);
     } finally {
       setUploading('');
     }
@@ -318,6 +360,7 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
     if (!form.docNo) return;
     try {
       await api(`/api/clients/${form.docNo}`, { method: 'DELETE' });
+      jobRef.current = '';
       setForm(empty());
       setItems([]);
       setImages([]);
@@ -331,7 +374,7 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
   async function removePhoto(image) {
     try {
       await api(`/api/clients/${form.docNo}/images/${image.id}`, { method: 'DELETE' });
-      await openJob(form.docNo);
+      await openJob(form.docNo, { keepPlace: true });
       setMessage('Photo deleted from Firebase');
     } catch (e) {
       noteError(e.message);
@@ -372,8 +415,8 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
         <Field label="Note" value={form.note} onChangeText={(v) => set('note', v)} multiline />
         {readOnly || !canChange ? null : (
           <Row>
-            <Button title={form.docNo ? 'Update job' : 'Save job'} onPress={() => save(true)} />
-            <Button title="Clear" kind="ghost" onPress={() => { setForm(empty()); setItems([]); setImages([]); }} />
+            <Button title={form.docNo ? 'Update job' : 'Save job'} onPress={save} />
+            <Button title="Clear" kind="ghost" onPress={() => { jobRef.current = ''; setForm(empty()); setItems([]); setImages([]); }} />
             {can('clients', 'update') ? <Button title="Reject" kind="danger" onPress={reject} /> : null}
             {form.docNo && canRemove ? <Button title="Remove job" kind="danger" onPress={removeJob} /> : null}
           </Row>
@@ -392,15 +435,7 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
           <Field label="Rate" value={draft.rate} onChangeText={(rate) => setDraft({ ...draft, rate })} />
           <Field label="Description" value={draft.description} onChangeText={(description) => setDraft({ ...draft, description })} />
         </Row>
-        {readOnly ? null : <Button title="Add item row" kind="ghost" onPress={() => {
-          if (!draft.itemName || !draft.weight) {
-            setError('Choose an item and enter the weight');
-            return;
-          }
-          setItems([...items, draft]);
-          setDraft(emptyItem());
-          setError('');
-        }} />}
+        {readOnly ? null : <Button title="Add item" kind="ghost" onPress={addItem} />}
         <Table
           columns={[
             { key: 'category', label: 'Category' },
@@ -411,7 +446,7 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
             ...(readOnly || !canChange ? [] : [{
               key: 'remove',
               label: '',
-              render: (row) => <RemoveLink onPress={() => setItems((list) => list.filter((_, index) => index !== row.id))} />,
+              render: (row) => <RemoveLink onPress={() => removeItem(row.id)} />,
             }]),
           ]}
           rows={items.map((item, index) => ({ ...item, id: index }))}
@@ -448,6 +483,19 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
 
       <Card>
         <Heading>{role === 'Rider' ? 'Your pending jobs' : 'Pending jobs'}</Heading>
+        {groupByDate(pending).map((group) => (
+          <View key={group.date} style={{ marginTop: 8 }}>
+            <Text style={{ color: colors.gold, fontWeight: '800', marginBottom: 6 }}>{group.date}</Text>
+            <PendingTable rows={group.rows} />
+          </View>
+        ))}
+        {!pending.length ? <Text style={styles.photoEmpty}>No pending jobs.</Text> : null}
+      </Card>
+    </Screen>
+  );
+
+  function PendingTable({ rows }) {
+    return (
       <Table
         columns={[
           { key: 'name', label: 'Customer' },
@@ -463,6 +511,7 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
               try {
                 await api(`/api/clients/${row.doc_no}`, { method: 'DELETE' });
                 if (form.docNo === row.doc_no) {
+                  jobRef.current = '';
                   setForm(empty());
                   setItems([]);
                   setImages([]);
@@ -473,13 +522,23 @@ export function ClientScreen({ onBack, docNo, readOnly }) {
             }} />,
           }] : []),
         ]}
-        rows={pending}
+        rows={rows}
         onPressRow={(row) => openJob(row.doc_no).catch((e) => setError(e.message))}
         empty="No pending jobs."
       />
-      </Card>
-    </Screen>
-  );
+    );
+  }
+}
+
+function groupByDate(rows) {
+  const groups = [];
+  rows.forEach((row) => {
+    const date = String(row.date || '').slice(0, 10) || 'No date';
+    const last = groups[groups.length - 1];
+    if (!last || last.date !== date) groups.push({ date, rows: [row] });
+    else last.rows.push(row);
+  });
+  return groups;
 }
 
 function StoredImage({ image, onRemove }) {

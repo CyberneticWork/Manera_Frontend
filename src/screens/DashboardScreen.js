@@ -205,6 +205,17 @@ function ShareBars({ title, subtitle, rows, empty }) {
   );
 }
 
+function groupByDate(rows) {
+  const groups = [];
+  (rows || []).forEach((row) => {
+    const date = String(row.date || '').slice(0, 10) || 'No date';
+    const last = groups[groups.length - 1];
+    if (!last || last.date !== date) groups.push({ date, rows: [row] });
+    else last.rows.push(row);
+  });
+  return groups;
+}
+
 function dismissAlert(docNo, setAlerts) {
   setAlerts((current) => current.filter((row) => row.doc_no !== docNo));
 }
@@ -422,15 +433,20 @@ export function DashboardScreen({ session, onOpen }) {
           <Card style={styles.panel}>
             <Text style={styles.chartTitle}>{shop ? 'Waiting at the counter' : 'Your waiting jobs'}</Text>
             {!stats.waiting?.length ? <Text style={styles.hint}>No pending client jobs.</Text> : null}
-            {(stats.waiting || []).map((row) => (
-              <Pressable key={row.doc_no} style={styles.line} onPress={() => onOpen('clients', row.doc_no)}>
-                <View style={[styles.dot, { backgroundColor: colors.teal }]} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.lineTitle}>{row.name || row.nic}</Text>
-                  <Text style={styles.hint}>{row.job_type} · {row.location || '—'} · {row.rider_name || 'No rider'}</Text>
-                </View>
-                <Text style={styles.lineMoney}>{money(row.total_amount)}</Text>
-              </Pressable>
+            {groupByDate(stats.waiting).map((group) => (
+              <View key={group.date} style={{ marginTop: 8 }}>
+                <Text style={styles.dateHeading}>{group.date}</Text>
+                {group.rows.map((row) => (
+                  <Pressable key={row.doc_no} style={styles.line} onPress={() => onOpen('clients', row.doc_no)}>
+                    <View style={[styles.dot, { backgroundColor: colors.teal }]} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.lineTitle}>{row.name || row.nic}</Text>
+                      <Text style={styles.hint}>{row.job_type} · {row.location || '—'} · {row.rider_name || 'No rider'}</Text>
+                    </View>
+                    <Text style={styles.lineMoney}>{money(row.total_amount)}</Text>
+                  </Pressable>
+                ))}
+              </View>
             ))}
           </Card>
         </View>
@@ -538,6 +554,7 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -6, marginTop: 8 },
   chartCard: { minHeight: 220 },
   chartTitle: { color: colors.text, fontFamily: font.title, fontSize: 18, fontWeight: '700' },
+  dateHeading: { color: colors.gold, fontFamily: font.title, fontSize: 13, fontWeight: '800', marginTop: 4, marginLeft: 4 },
   donutRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 10 },
   donutBox: { width: 168, height: 168, alignItems: 'center', justifyContent: 'center' },
   donutImg: { width: 168, height: 168 },
