@@ -60,13 +60,14 @@ export function AclScreen({ onBack }) {
           {catalog.filter((item) => item.group === group).map((item) => (
             <View key={item.key} style={styles.permRow}>
               <Text style={styles.checkLabel}>{item.label}</Text>
+              {item.hint ? <Text style={styles.note}>{item.hint}</Text> : null}
               <View style={styles.actions}>
-                {actions.map((action) => {
+                {(item.actions || actions).map((action) => {
                   const key = `${item.key}:${action}`;
                   const on = (roles[role] || []).includes(key);
                   return (
                     <Pressable key={action} onPress={() => toggle(key)} style={[styles.action, on && { backgroundColor: ROLE_COLOR[role] || colors.gold, borderColor: ROLE_COLOR[role] || colors.gold }]}>
-                      <Text style={[styles.actionText, on && styles.roleTextOn]}>{action}</Text>
+                      <Text style={[styles.actionText, on && styles.roleTextOn]}>{item.actionLabels?.[action] || action}</Text>
                     </Pressable>
                   );
                 })}
@@ -77,7 +78,7 @@ export function AclScreen({ onBack }) {
       ))}
       <Button title="Save access list" onPress={async () => {
         try {
-          const data = await api('/api/acl', { method: 'PUT', body: { roles } });
+          const data = await api('/api/acl', { method: 'PUT', body: { roles, cashierDateSeen: true } });
           setRoles(data.roles || roles);
           setMessage('Access list saved. Users see it on their next sign-in.');
           setError('');

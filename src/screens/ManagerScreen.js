@@ -124,6 +124,8 @@ export function CommissionScreen({ onBack }) {
   const [riderCommission, setRider] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [dateLimit, setDateLimit] = useState({ days: 7, canChange: false });
+  const [daysDraft, setDaysDraft] = useState('7');
   const { can } = useAccess();
 
   useEffect(() => {
@@ -131,6 +133,10 @@ export function CommissionScreen({ onBack }) {
       setBusiness(String(data.businessCommission));
       setRider(String(data.riderCommission));
     }).catch((e) => setError(e.message));
+    api('/api/cashier/date-limit').then((data) => {
+      setDateLimit(data);
+      setDaysDraft(String(data.days || 7));
+    }).catch(() => {});
   }, []);
 
   return (
@@ -144,6 +150,21 @@ export function CommissionScreen({ onBack }) {
           try {
             await api('/api/commission', { method: 'PUT', body: { businessCommission, riderCommission } });
             setMessage('Commission rates saved');
+          } catch (e) { setError(e.message); }
+        }} /> : null}
+      </Card>
+      <Card>
+        <Field label="Cashier allowed days" value={daysDraft} onChangeText={setDaysDraft} keyboardType="number-pad" editable={dateLimit.canChange} />
+        <Text style={{ color: colors.muted }}>
+          {`A cashier can finalize a job only inside the last ${dateLimit.days} days. Only Admin can change this number. Access Control can block that, or let a role bypass the limit.`}
+        </Text>
+        {dateLimit.canChange ? <Button title="Save days" kind="ghost" onPress={async () => {
+          try {
+            const data = await api('/api/cashier/date-limit', { method: 'PUT', body: { days: Number(daysDraft) } });
+            setDateLimit((current) => ({ ...current, days: data.days, canChange: true }));
+            setDaysDraft(String(data.days));
+            setMessage(`Cashiers can finalize dates from the last ${data.days} days.`);
+            setError('');
           } catch (e) { setError(e.message); }
         }} /> : null}
       </Card>

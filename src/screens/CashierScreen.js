@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import { api, fileUrl } from '../api';
 import { useAccess } from '../access';
@@ -18,6 +18,28 @@ export function CashierScreen({ onBack, onOpenClient }) {
   const [cancelJobNo, setCancelJobNo] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [dateLimit, setDateLimit] = useState({ days: 7, bypass: false, canChange: false });
+  const [daysDraft, setDaysDraft] = useState('7');
+
+  useEffect(() => {
+    api('/api/cashier/date-limit').then((data) => {
+      setDateLimit(data);
+      setDaysDraft(String(data.days || 7));
+    }).catch(() => {});
+  }, []);
+
+  async function saveDays() {
+    setError('');
+    setMessage('');
+    try {
+      const data = await api('/api/cashier/date-limit', { method: 'PUT', body: { days: Number(daysDraft) } });
+      setDateLimit((current) => ({ ...current, days: data.days, canChange: true }));
+      setDaysDraft(String(data.days));
+      setMessage(`Cashiers can finalize dates from the last ${data.days} days.`);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
 
   async function search() {
     setError('');
@@ -89,7 +111,17 @@ export function CashierScreen({ onBack, onOpenClient }) {
           <Field label="Client job no" value={docNo} onChangeText={setDocNo} />
         </Row>
         <Button title="Search" onPress={search} />
-        <Text style={{ color: colors.muted }}>Search uses NIC first, then mobile, then job number. The date must be within the last 7 days.</Text>
+        <Text style={{ color: colors.muted }}>
+          {dateLimit.bypass
+            ? 'Search uses NIC first, then mobile, then job number. This login can finalize any date.'
+            : `Search uses NIC first, then mobile, then job number. The date must be within the last ${dateLimit.days} days.`}
+        </Text>
+        {dateLimit.canChange ? (
+          <Row>
+            <Field label="Allowed days" value={daysDraft} onChangeText={setDaysDraft} keyboardType="number-pad" />
+            <Button title="Save days" kind="ghost" onPress={saveDays} />
+          </Row>
+        ) : null}
       </Card>
       {found ? (
         <Card>
